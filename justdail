@@ -1,0 +1,232 @@
+package hackaton;
+ 
+import com.aventstack.extentreports.ExtentReports;
+import com.aventstack.extentreports.ExtentTest;
+import com.aventstack.extentreports.Status;
+import com.aventstack.extentreports.reporter.ExtentSparkReporter;
+import com.aventstack.extentreports.reporter.configuration.Theme;
+import org.openqa.selenium.*;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+import org.testng.Assert;
+import org.testng.annotations.AfterClass;
+import org.testng.annotations.BeforeClass;
+import org.testng.annotations.Test;
+ 
+import java.io.File;
+import java.io.IOException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import org.apache.commons.io.FileUtils;
+ 
+// Assuming DriverInitialise and ExcelWriter are in the same package
+import hackaton.DriverInitialise;
+import hackaton.ExcelWriter;
+ 
+public class JustDial {
+    public static WebDriver driver;
+    public static WebDriverWait wait;
+    private static ExtentReports extent;
+    private ExtentTest test;
+ 
+    // Static block to initialize Extent Reports once
+    static {
+        ExtentSparkReporter reporter = new ExtentSparkReporter("JustDialExtentReport.html");
+        reporter.config().setReportName("JustDial Automation Results");
+        reporter.config().setDocumentTitle("JustDial Automation Report");
+        reporter.config().setTheme(Theme.DARK);
+ 
+        extent = new ExtentReports();
+        extent.attachReporter(reporter);
+        extent.setSystemInfo("Tester", "Automation User");
+        extent.setSystemInfo("Application", "JustDial Website");
+    }
+ 
+    // A helper method to handle the pop-up whenever it appears
+    private void handlePopUp() {
+        try {
+            By closeButtonLocator = By.xpath("//*[@id='jd_active_pin']/div/div[2]/div/div[1]/div[2]/div[1]");
+            wait.until(ExpectedConditions.elementToBeClickable(closeButtonLocator)).click();
+            test.log(Status.INFO, "Pop-up handled and closed.");
+            System.out.println("Pop-up handled and closed.");
+        } catch (TimeoutException | NoSuchElementException e) {
+            test.log(Status.INFO, "No pop-up was found, continuing with the test.");
+            System.out.println("No pop-up was found.");
+        }
+    }
+ 
+    // Method that runs once before all test methods in this class
+    @BeforeClass
+    public void setup() {
+        test = extent.createTest("JustDial Search and Data Extraction");
+        String browserName = "chrome"; // Set your desired browser
+ 
+        System.out.println("Initializing the WebDriver for " + browserName);
+        test.log(Status.INFO, "Initializing the WebDriver for " + browserName);
+        DriverInitialise.launchBrowser(browserName);
+        driver = DriverInitialise.driver;
+ 
+        if (driver == null) {
+            test.log(Status.FAIL, "Failed to initialize the WebDriver. Check your driver paths.");
+            Assert.fail("Driver not initialized.");
+        }
+ 
+        driver.manage().window().maximize();
+        driver.manage().deleteAllCookies();
+        wait = new WebDriverWait(driver, Duration.ofSeconds(30)); // Increased wait time for stability
+ 
+        test.log(Status.INFO, "Driver initialized and navigated to JustDial.");
+        System.out.println("Driver initialized and settings applied.");
+    }
+ 
+    // The main test method containing the automation steps
+    @Test
+    public void testJustDialFlow() throws InterruptedException {
+        test.log(Status.INFO, "Starting the JustDial data extraction test.");
+ 
+        // Data lists to store extracted information
+        Set<String> processedNames = new LinkedHashSet<>();
+        List<String> foundNames = new ArrayList<>();
+        List<Double> foundRatings = new ArrayList<>();
+        List<Integer> foundVotes = new ArrayList<>();
+        List<String> gymSubMenus = new ArrayList<>();
+        
+        try {
+            // 1. Navigate to JustDial (or IndiaMART as per your code)
+            driver.get("https://dir.indiamart.com/");
+            test.log(Status.PASS, "Navigated to JustDial/IndiaMart homepage.");
+            System.out.println("Navigated to IndiaMart.");
+            takeScreenshot("HomePage");
+            test.addScreenCaptureFromPath("./screenshots/HomePage.png");
+            
+            // 2. Search for "Car washing services"
+            WebElement search = wait.until(ExpectedConditions.elementToBeClickable(By.id("search_string")));
+            search.sendKeys("Car washing services");
+            search.sendKeys(Keys.ENTER);
+            test.log(Status.PASS, "Searched for 'Car washing services'.");
+            System.out.println("Search results page loaded successfully.");
+            
+            wait.until(ExpectedConditions.presenceOfElementLocated(By.cssSelector(".supplierInfoDiv")));
+            takeScreenshot("CarWashSearchResults");
+            test.addScreenCaptureFromPath("./screenshots/CarWashSearchResults.png");
+            handlePopUp(); // Handle pop-up after search
+            
+            // 3. Extract top 5 car washing services with specific criteria
+            int previousSize = 0;
+            int noGrowthCounter = 0;
+            while (foundNames.size() < 5 && noGrowthCounter < 5) {
+                List<WebElement> serviceProviders = driver.findElements(By.cssSelector(".supplierInfoDiv"));
+                if (serviceProviders.size() == previousSize) {
+                    noGrowthCounter++;
+                } else {
+                    noGrowthCounter = 0;
+                }
+                previousSize = serviceProviders.size();
+ 
+                for (WebElement providerContainer : serviceProviders) {
+                    if (foundNames.size() >= 5) break;
+                    try {
+                        WebElement nameElement = providerContainer.findElement(By.cssSelector(".cardlinks.elps.elps1"));
+                        String serviceProviderName = nameElement.getText().trim();
+                        if (!processedNames.contains(serviceProviderName) && !serviceProviderName.isEmpty()) {
+                            WebElement ratingElement = providerContainer.findElement(By.cssSelector(".bo.color"));
+                            String serviceRating = ratingElement.getText();
+                            double ratingValue = Double.parseDouble(serviceRating);
+                            WebElement votesElement = providerContainer.findElement(By.cssSelector("span.color"));
+                            String votesText = votesElement.getText().replaceAll("[^0-9]", "");
+                            int customerVotes = Integer.parseInt(votesText);
+ 
+                            if (ratingValue >= 4.0 && customerVotes > 20) {
+                                foundNames.add(serviceProviderName);
+                                foundRatings.add(ratingValue);
+                                foundVotes.add(customerVotes);
+                                processedNames.add(serviceProviderName);
+                                System.out.println("Found: " + serviceProviderName);
+                            }
+                        }
+                    } catch (NoSuchElementException | NumberFormatException | StaleElementReferenceException e) {
+                        continue;
+                    }
+                }
+                if (foundNames.size() < 5) {
+                    ((JavascriptExecutor) driver).executeScript("window.scrollTo(0, document.body.scrollHeight);");
+                    Thread.sleep(1000); // Wait for content to load after scroll
+                    handlePopUp();
+                }
+            }
+            test.log(Status.PASS, "Successfully extracted " + foundNames.size() + " car washing services.");
+            System.out.println("Printing the top " + foundNames.size() + " service providers:");
+            for (int j = 0; j < foundNames.size(); j++) {
+                System.out.println("Name: " + foundNames.get(j) + ", Rating: " + foundRatings.get(j) + ", Votes: " + foundVotes.get(j));
+            }
+ 
+            // 4. Search for "Gym" and extract sub-menus
+            search = wait.until(ExpectedConditions.elementToBeClickable(By.id("search_string")));
+            search.clear();
+            search.sendKeys("Gym");
+            takeScreenshot("GymSearchInput");
+            test.addScreenCaptureFromPath("./screenshots/GymSearchInput.png");
+            search.sendKeys(Keys.ENTER);
+            wait.until(ExpectedConditions.textToBePresentInElementLocated(By.className("showingresults"), "Gym"));
+            test.log(Status.PASS, "Searched for 'Gym'.");
+            System.out.println("Searching results for the Gym sub Menus");
+            
+            WebElement secondUlList = wait.until(ExpectedConditions.presenceOfElementLocated(
+                By.xpath("(//*[@class='ulList'])[2]")));
+            List<WebElement> gymSubMenuElements = secondUlList.findElements(By.className("sidebarText"));
+ 
+            for (WebElement element : gymSubMenuElements) {
+                gymSubMenus.add(element.getText().trim());
+            }
+            test.log(Status.PASS, "Found " + gymSubMenus.size() + " Gym sub-menus.");
+            System.out.println("Found the submenus of the Gym with size: " + gymSubMenus.size());
+            for (String menu : gymSubMenus) {
+                System.out.println(menu);
+            }
+            takeScreenshot("GymSubMenus");
+            test.addScreenCaptureFromPath("./screenshots/GymSubMenus.png");
+            
+            // 5. Write data to Excel
+            ExcelWriter.writeSectionsToExcel(foundNames, gymSubMenuElements, "outputExcel.xlsx");
+            test.log(Status.PASS, "Data written to Excel successfully.");
+            System.out.println("Data extraction and Excel writing are complete.");
+            
+        } catch (Exception e) {
+            test.log(Status.FAIL, "An error occurred during the test: " + e.getMessage());
+            e.printStackTrace();
+            Assert.fail("Test failed due to an exception: " + e.getMessage());
+        }
+    }
+ 
+    // Method that runs after all test methods in this class
+    @AfterClass
+    public void teardown() {
+        if (driver != null) {
+            DriverInitialise.closeBrowser();
+            test.log(Status.INFO, "Browser closed.");
+            System.out.println("Browser has been closed.");
+        }
+        extent.flush(); // Crucial to write the report file
+        System.out.println("Extent report generated successfully.");
+    }
+    
+    // Helper method to take and save a screenshot
+    public void takeScreenshot(String fileName) {
+        try {
+            File screenshotDir = new File("./screenshots");
+            if (!screenshotDir.exists()) {
+                screenshotDir.mkdirs();
+            }
+            File screenshotFile = ((TakesScreenshot) driver).getScreenshotAs(OutputType.FILE);
+            FileUtils.copyFile(screenshotFile, new File("./screenshots/" + fileName + ".png"));
+            System.out.println("Screenshot saved: ./screenshots/" + fileName + ".png");
+        } catch (IOException e) {
+            System.err.println("Failed to save screenshot: " + e.getMessage());
+            e.printStackTrace();
+        }
+    }
+}
+ 
